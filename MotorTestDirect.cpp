@@ -142,6 +142,10 @@ int file = -1;
 #define PI 3.1415926f
 
 unsigned char motor_buffer[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00};
+unsigned char xinhu_motor_mode[] = {0x01, 0x06, 0x20, 0x0D, 0x00, 0x03, 0x53, 0xC8};
+unsigned char xinhu_motor_enable[] = {0x01, 0x06, 0x20, 0x0E, 0x00, 0x08, 0xE2, 0x0F};
+unsigned char xinhu_motor[] = {0x01, 0x10, 0x20, 0x88, 0x00, 0x02, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+unsigned char xinhu_motor_read_vel[] = {0x01, 0x03, 0x20, 0xAB, 0x00, 0x02, 0xBE, 0x2B};
 unsigned char cmd_alarm_off[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x61};
 unsigned char cut_height_query_buf[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x08, 0x64};
 unsigned char pin_code_query_buf[]   = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -249,6 +253,9 @@ unsigned char sleep_command[120] =
 
 int g_leftVelocity  = 0;
 int g_rightVelocity = 0;
+int g_xinhu_leftVelocity  = 0;
+int g_xinhu_rightVelocity = 0;
+
 
 void signalHandler(int signum) {
     std::cout << "\n[Signal] Ctrl+C detected, stopping..." << std::endl;
@@ -307,13 +314,40 @@ unsigned int CalBufferSum(unsigned char *buffer_, size_t len) {
     return sum;
 }
 
+uint16_t crc16_modbus(uint8_t *data, uint16_t length)
+{
+    uint16_t crc = 0xFFFF;
+
+    for(uint16_t i = 0; i < length; i++)
+    {
+        crc ^= data[i];
+
+        for(uint8_t j = 0; j < 8; j++)
+        {
+            if(crc & 0x0001)
+                crc = (crc >> 1) ^ 0xA001;
+            else
+                crc >>= 1;
+        }
+    }
+
+    return crc;
+}
+
 void send_loop() {
     int leftVelocity_  = 0;
     int rightVelocity_ = 0;
+    unsigned int checkSum = 0;
 
     // [system] 系统参数：启动时读一次，运行期间不变
     const int sendInterval = g_cfg.getInt("system", "send_interval_us", 500000);
     printf("[INFO] send_interval_us = %d us\n", sendInterval);
+
+    // xinhu发送一次 模式和enable
+    write(file, xinhu_motor_mode, sizeof(xinhu_motor_mode));
+    usleep(100000);   // 等100ms
+    write(file, xinhu_motor_enable, sizeof(xinhu_motor_enable));
+    usleep(100000);     // 等100ms
 
     while (running) {
 
@@ -327,8 +361,10 @@ void send_loop() {
         // const int sendInterval = g_cfg.getInt("system", "send_interval_us", 500000);  // 每周期实时生效
 
         // [motor]
-        g_leftVelocity  = g_cfg.getInt("motor", "left_velocity",  0);
-        g_rightVelocity = g_cfg.getInt("motor", "right_velocity", 0);
+        // g_leftVelocity  = g_cfg.getInt("motor", "left_velocity",  0);
+        // g_rightVelocity = g_cfg.getInt("motor", "right_velocity", 0);
+        g_xinhu_leftVelocity  = g_cfg.getInt("motor", "xinhu_left_velocity",  0);
+        g_xinhu_rightVelocity = g_cfg.getInt("motor", "xinhu_right_velocity", 0);
 
         // [commands] — 纯命令型，int: 1=发送, 65535=不发送
         const int pin_code_query   = g_cfg.getInt("commands", "pin_code_query",   PARAM_DISABLED);
@@ -379,20 +415,68 @@ void send_loop() {
         /********************************************************
          * motor command（每帧必发）
          ********************************************************/
-        leftVelocity_  = g_leftVelocity;
-        rightVelocity_ = g_rightVelocity;
+        // leftVelocity_  = g_leftVelocity;
+        // rightVelocity_ = g_rightVelocity;
 
-        memcpy(motor_buffer + 7, &leftVelocity_,  2);
-        memcpy(motor_buffer + 9, &rightVelocity_, 2);
+        // memcpy(motor_buffer + 7, &leftVelocity_,  2);
+        // memcpy(motor_buffer + 9, &rightVelocity_, 2);
 
-        unsigned int checkSum = CalBufferSum(motor_buffer, sizeof(motor_buffer));
-        checkSum &= 0xFF;
-        memcpy(motor_buffer + 13, &checkSum, 1);
+        // unsigned int checkSum = CalBufferSum(motor_buffer, sizeof(motor_buffer));
+        // checkSum &= 0xFF;
+        // memcpy(motor_buffer + 13, &checkSum, 1);
 
-        ssize_t ret = write(file, motor_buffer, sizeof(motor_buffer));
-        printf("write fd=%d ret=%zd errno=%d %s\n", file, ret, errno, strerror(errno));
+        // ssize_t ret = write(file, motor_buffer, sizeof(motor_buffer));
+        // printf("write fd=%d ret=%zd errno=%d %s\n", file, ret, errno, strerror(errno));
 
-        printf("leftVelocity_: %d, rightVelocity_: %d\n", leftVelocity_, rightVelocity_);
+        // printf("leftVelocity_: %d, rightVelocity_: %d\n", leftVelocity_, rightVelocity_);
+
+        leftVelocity_  = g_xinhu_leftVelocity;
+        rightVelocity_ = g_xinhu_rightVelocity;
+        // rpm转16进制，高字节在前
+        xinhu_motor[7] = (leftVelocity_ >> 8) & 0xFF;
+        xinhu_motor[8] = leftVelocity_ & 0xFF;
+
+        xinhu_motor[9]  = (rightVelocity_ >> 8) & 0xFF;
+        xinhu_motor[10] = rightVelocity_ & 0xFF;
+
+
+        // Modbus CRC16
+        uint16_t crc = crc16_modbus(xinhu_motor, 11);
+
+
+        // CRC低字节在前
+        xinhu_motor[11] = crc & 0xFF;
+        xinhu_motor[12] = (crc >> 8) & 0xFF;
+
+        printf("[SEND]: ");
+        for(int i=0;i<13;i++)
+        {
+            printf("%02X ", xinhu_motor[i]);
+        }
+        printf("\n");
+
+
+        // 发送13字节
+        ssize_t ret = write(file, xinhu_motor, 13);
+
+
+        printf("write fd=%d ret=%zd errno=%d %s\n",
+            file,
+            ret,
+            errno,
+            strerror(errno));
+
+
+        printf("xinhu_leftVelocity: %d, xinhu_rightVelocity: %d\n",
+            g_xinhu_leftVelocity,
+            g_xinhu_rightVelocity);
+
+
+        usleep(5000);     // 等10ms
+        //read vel 
+        if (write(file, xinhu_motor_read_vel, sizeof(xinhu_motor_read_vel)) == -1) {
+            std::cerr << "Send error (xinhu vel back)" << std::endl;
+        }
 
 
         /********************************************************
@@ -703,99 +787,143 @@ void receive_loop() {
             rev_buffer.push_back(responseBuffer[k]);
         }
 
-        // 2. 滑动窗口扫描：寻找 0x3C 0x86
-        size_t i = 0;
-        while (rev_buffer.size() >= 2 && i < (rev_buffer.size() - 1)) {
-            
-            if (rev_buffer[i] == 0x3c && rev_buffer[i + 1] == 0x86) {
-                
-                size_t frame_len = i + 2;
+        //read xinhu back vel：01 03 04 LL_H LL_L RR_H RR_L CRC_L CRC_H
+        if (rev_buffer.size() >= 9)
+        {
+            for (size_t i = 0; i <= rev_buffer.size() - 9; i++)
+            {
+                // 查找速度反馈包头
+                if (rev_buffer[i]     == 0x01 &&
+                    rev_buffer[i + 1] == 0x03 &&
+                    rev_buffer[i + 2] == 0x04)
+                {
+                    printf("[PARSE BYTE]: ");
+                    for(int j=0;j<9;j++)
+                    {
+                        printf("%02X ", rev_buffer[i+j]);
+                    }
+                    printf("\n");
 
-                buffer.clear();
-                buffer.reserve(i);
-                for (size_t j = 0; j < i; j++) {
-                    buffer.push_back(rev_buffer[j]);
+
+                    uint16_t left_raw =
+                        ((uint16_t)rev_buffer[i + 3] << 8) |
+                        rev_buffer[i + 4];
+
+                    uint16_t right_raw =
+                        ((uint16_t)rev_buffer[i + 5] << 8) |
+                        rev_buffer[i + 6];
+
+                    int16_t left_rpm  = (int16_t)left_raw;
+                    int16_t right_rpm = (int16_t)right_raw;
+
+                    printf("[XINHU SPEED] left=%d right=%d\n",
+                        left_rpm,
+                        right_rpm);
+
+
+
+                        
+                    break;   // 找到一帧后退出
                 }
-
-                printf("[VALID PACKET] size=%ld | Content: ", buffer.size() + 2);
-                for (size_t j = 0; j < buffer.size(); j++) {
-                    printf("%02X ", buffer[j]);
-                }
-                printf("3C 86\n");
-
-
-                // ===== 数据解析阶段 =====
-                if (buffer.size() >= 4) {
-
-                    // datatype = 0x03 speed/imu/yaw
-                    if (buffer[1] == 0x03) {
-                        if (buffer.size() >= 32) {
-                            int32_t left_rpm_raw =
-                                (int32_t)buffer[2] | ((int32_t)buffer[3] << 8) |
-                                ((int32_t)buffer[4] << 16) | ((int32_t)buffer[5] << 24);
-
-                            int32_t right_rpm_raw =
-                                (int32_t)buffer[6] | ((int32_t)buffer[7] << 8) |
-                                ((int32_t)buffer[8] << 16) | ((int32_t)buffer[9] << 24);
-                            
-                            printf("Left RPM: %d  Right RPM: %d\n", left_rpm_raw, right_rpm_raw);
-
-                            uint32_t raw_bits =
-                                (uint32_t)buffer[27] | ((uint32_t)buffer[28] << 8) |
-                                ((uint32_t)buffer[29] << 16) | ((uint32_t)buffer[30] << 24);
-
-                            float f_yaw;
-                            std::memcpy(&f_yaw, &raw_bits, sizeof(float));
-                            printf("Yaw: %.4f\n", f_yaw);
-                        }
-                    }
-                    // datatype = 0x07 cut height
-                    else if (buffer[1] == 0x07) {
-                        // cut height logic
-                    }
-                    // datatype = 0x05 pin code
-                    else if (buffer[1] == 0x05) {
-                        // pin code logic
-                    }
-                    // datatype = 0x06 version
-                    else if (buffer[1] == 0x06) {
-                        printf("Version\n");
-                    }
-                    // datatype = 0x08 System Thresholds
-                    else if (buffer[1] == 0x08) {
-                        if (buffer.size() >= 16) {
-                            int RainTHHigh_r    = ((int)buffer[2] << 8) | (int)buffer[3];
-                            int TiltAngTH_r     = ((int)buffer[4] << 8) | (int)buffer[5];
-                            int CollisionCoef_r = ((int)buffer[6] << 8) | (int)buffer[7];
-                            int ReChargeV_r     = ((int)buffer[8] << 8) | (int)buffer[9];
-                            int FullV_r         = ((int)buffer[10] << 8) | (int)buffer[11];
-                            unsigned int Hardware_VER_r =
-                                ((unsigned int)buffer[12] << 24) | ((unsigned int)buffer[13] << 16) |
-                                ((unsigned int)buffer[14] <<  8) |  (unsigned int)buffer[15];
-
-                            printf("RainTHHigh: %d  TiltAngTH: %d  CollisionCoef: %d\n",
-                                   RainTHHigh_r, TiltAngTH_r, CollisionCoef_r);
-                            printf("ReChargeV: %d  FullV: %d\n", ReChargeV_r, FullV_r);
-                            printf("Hardware_VER: 0x%08X\n", Hardware_VER_r);
-                        }
-                    } else {
-                        printf("[UNKNOWN DATATYPE]: 0x%02X\n", buffer[1]);
-                    }
-                }
-
-                // ===== 核心修改：安全擦除 =====
-                rev_buffer.erase(rev_buffer.begin(), rev_buffer.begin() + frame_len);
-                i = 0; 
-                continue;
             }
-
-            i++;
         }
+
+
+
+        // // 2. 滑动窗口扫描：寻找 0x3C 0x86
+        // size_t i = 0;
+        // while (rev_buffer.size() >= 2 && i < (rev_buffer.size() - 1)) {
+            
+        //     if (rev_buffer[i] == 0x3c && rev_buffer[i + 1] == 0x86) {
+                
+        //         size_t frame_len = i + 2;
+
+        //         buffer.clear();
+        //         buffer.reserve(i);
+        //         for (size_t j = 0; j < i; j++) {
+        //             buffer.push_back(rev_buffer[j]);
+        //         }
+
+        //         printf("[VALID PACKET] size=%ld | Content: ", buffer.size() + 2);
+        //         for (size_t j = 0; j < buffer.size(); j++) {
+        //             printf("%02X ", buffer[j]);
+        //         }
+        //         printf("3C 86\n");
+
+
+        //         // ===== 数据解析阶段 =====
+        //         if (buffer.size() >= 4) {
+
+        //             // datatype = 0x03 speed/imu/yaw
+        //             if (buffer[1] == 0x03) {
+        //                 if (buffer.size() >= 32) {
+        //                     int32_t left_rpm_raw =
+        //                         (int32_t)buffer[2] | ((int32_t)buffer[3] << 8) |
+        //                         ((int32_t)buffer[4] << 16) | ((int32_t)buffer[5] << 24);
+
+        //                     int32_t right_rpm_raw =
+        //                         (int32_t)buffer[6] | ((int32_t)buffer[7] << 8) |
+        //                         ((int32_t)buffer[8] << 16) | ((int32_t)buffer[9] << 24);
+                            
+        //                     printf("Left RPM: %d  Right RPM: %d\n", left_rpm_raw, right_rpm_raw);
+
+        //                     uint32_t raw_bits =
+        //                         (uint32_t)buffer[27] | ((uint32_t)buffer[28] << 8) |
+        //                         ((uint32_t)buffer[29] << 16) | ((uint32_t)buffer[30] << 24);
+
+        //                     float f_yaw;
+        //                     std::memcpy(&f_yaw, &raw_bits, sizeof(float));
+        //                     printf("Yaw: %.4f\n", f_yaw);
+        //                 }
+        //             }
+        //             // datatype = 0x07 cut height
+        //             else if (buffer[1] == 0x07) {
+        //                 // cut height logic
+        //             }
+        //             // datatype = 0x05 pin code
+        //             else if (buffer[1] == 0x05) {
+        //                 // pin code logic
+        //             }
+        //             // datatype = 0x06 version
+        //             else if (buffer[1] == 0x06) {
+        //                 printf("Version\n");
+        //             }
+        //             // datatype = 0x08 System Thresholds
+        //             else if (buffer[1] == 0x08) {
+        //                 if (buffer.size() >= 16) {
+        //                     int RainTHHigh_r    = ((int)buffer[2] << 8) | (int)buffer[3];
+        //                     int TiltAngTH_r     = ((int)buffer[4] << 8) | (int)buffer[5];
+        //                     int CollisionCoef_r = ((int)buffer[6] << 8) | (int)buffer[7];
+        //                     int ReChargeV_r     = ((int)buffer[8] << 8) | (int)buffer[9];
+        //                     int FullV_r         = ((int)buffer[10] << 8) | (int)buffer[11];
+        //                     unsigned int Hardware_VER_r =
+        //                         ((unsigned int)buffer[12] << 24) | ((unsigned int)buffer[13] << 16) |
+        //                         ((unsigned int)buffer[14] <<  8) |  (unsigned int)buffer[15];
+
+        //                     printf("RainTHHigh: %d  TiltAngTH: %d  CollisionCoef: %d\n",
+        //                            RainTHHigh_r, TiltAngTH_r, CollisionCoef_r);
+        //                     printf("ReChargeV: %d  FullV: %d\n", ReChargeV_r, FullV_r);
+        //                     printf("Hardware_VER: 0x%08X\n", Hardware_VER_r);
+        //                 }
+        //             } else {
+        //                 printf("[UNKNOWN DATATYPE]: 0x%02X\n", buffer[1]);
+        //             }
+        //         }
+
+        //         // ===== 核心修改：安全擦除 =====
+        //         rev_buffer.erase(rev_buffer.begin(), rev_buffer.begin() + frame_len);
+        //         i = 0; 
+        //         continue;
+        //     }
+
+        //     i++;
+        // }
 
         // 3. 异常兜底保护
         while (rev_buffer.size() >= 256) {
             rev_buffer.pop_front();
         }
+
     }
 }
 
@@ -860,3 +988,5 @@ int main() {
 // git add *
 // git commit -m
 // git push
+
+// g++ MotorTestDirect.cpp -o TEST_COMMUNICATION -lpthread
