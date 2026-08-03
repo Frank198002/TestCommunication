@@ -144,6 +144,7 @@ int file = -1;
 unsigned char motor_buffer[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00};
 unsigned char cmd_alarm_off[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x61};
 unsigned char cut_height_query_buf[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x08, 0x64};
+unsigned char cut_height_set_buf[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00};
 unsigned char pin_code_query_buf[]   = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00};
 
 unsigned char Set_THreshold[] = 
@@ -333,6 +334,7 @@ void send_loop() {
         // [commands] — 纯命令型，int: 1=发送, 65535=不发送
         const int pin_code_query   = g_cfg.getInt("commands", "pin_code_query",   PARAM_DISABLED);
         const int cut_height_query = g_cfg.getInt("commands", "cut_height_query", PARAM_DISABLED);
+        const int cut_height_set   = g_cfg.getInt("commands", "cut_height_set",   PARAM_DISABLED);
         const int alarm_off        = g_cfg.getInt("commands", "alarm_off",        PARAM_DISABLED);
         const int read_eeprom      = g_cfg.getInt("commands", "read_eeprom",      PARAM_DISABLED);
         const int mower_on         = g_cfg.getInt("commands", "mower_on",         PARAM_DISABLED);
@@ -417,6 +419,43 @@ void send_loop() {
                 std::cerr << "Send error (cut_height_query)" << std::endl;
             }
         }
+
+        /********************************************************
+        * cut_height_set
+        *
+        * config.ini:
+        * cut_height_set = 65535  -> 不发送
+        * cut_height_set = N      -> 设置割草高度 N
+        *
+        * protocol:
+        * byte[7]  = height
+        * byte[11] = checksum
+        ********************************************************/
+        if (cut_height_set != PARAM_DISABLED)
+        {
+            // 设置高度
+            unsigned char height = (unsigned char)cut_height_set;
+            // 写入 byte[7]
+            memcpy(cut_height_set_buf + 7, &height, 1);
+            // 计算 checksum
+            unsigned int checkSum =CalBufferSum(cut_height_set_buf, sizeof(cut_height_set_buf));
+            // 协议只需要1 byte
+            checkSum &= 0xFF;
+            // 写入 byte[11]
+            memcpy(cut_height_set_buf + 11, &checkSum, 1);
+            // 发送
+            ssize_t ret = write(file, cut_height_set_buf, sizeof(cut_height_set_buf));
+
+
+            if (ret == -1)
+            {
+                std::cerr << "Send error (cut_height_set)" << std::endl;
+            }
+            else
+            {
+                printf("Send cut height set: height=%d checksum=0x%02X\n", height, checkSum);
+            }
+}
 
 
         /********************************************************
