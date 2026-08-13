@@ -146,6 +146,7 @@ unsigned char cmd_alarm_off[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x04, 0x01,
 unsigned char cut_height_query_buf[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x08, 0x64};
 unsigned char cut_height_set_buf[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00};
 unsigned char pin_code_query_buf[]   = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00};
+unsigned char sensor_command[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x04, 0x00, 0x0D, 0x00, 0x00};
 
 unsigned char Set_THreshold[] = 
 {
@@ -339,6 +340,13 @@ void send_loop() {
         const int read_eeprom      = g_cfg.getInt("commands", "read_eeprom",      PARAM_DISABLED);
         const int mower_on         = g_cfg.getInt("commands", "mower_on",         PARAM_DISABLED);
         const int mower_off        = g_cfg.getInt("commands", "mower_off",        PARAM_DISABLED);
+
+        // [sensor]
+        const int sensor_lift = g_cfg.getInt("sensor", "lift", 0);
+        const int sensor_rain = g_cfg.getInt("sensor", "rain", 0);
+        const int sensor_flip = g_cfg.getInt("sensor", "flip", 0);
+        const int sensor_tilt = g_cfg.getInt("sensor", "tilt", 0);
+
 
         // [thresholds] — 带值型，int: 65535=不发送, 0~65534=发送
         const int RainTHHigh    = (int)g_cfg.getFloat("thresholds", "RainTHHigh",    (float)PARAM_DISABLED);
@@ -650,6 +658,48 @@ void send_loop() {
             if (write(file, Read_EEPROM, sizeof(Read_EEPROM)) == -1) {
                 std::cerr << "Send error (Read_EEPROM)" << std::endl;
             }
+        }
+
+        /********************************************************
+        * Sensor ON/Off
+        * config.ini:
+        * 1:  enable
+        * 0:  disable
+        * protocol:
+        * byte[7] : 
+        *           bit3 lift
+        *           bit2 rain
+        *           bit1 flip
+        *           bit0 tilt
+        * byte[8] checksum
+        ********************************************************/
+        const int sensor_value =
+        (sensor_lift << 3) |
+        (sensor_rain << 2) |
+        (sensor_flip << 1) |
+        sensor_tilt;
+
+        sensor_command[7] = (unsigned char)sensor_value;
+        checkSum =CalBufferSum(sensor_command,sizeof(sensor_command));
+        checkSum &= 0xFF;
+
+        sensor_command[8] = (unsigned char)checkSum;
+
+        if (write(file, sensor_command, sizeof(sensor_command)) == -1)
+        {
+            std::cerr << "Send error (SensorOff)" << std::endl;
+        }
+        else
+        {
+            printf("Send SensorOff: "
+                "lift=%d rain=%d flip=%d tilt=%d "
+                "value=0x%02X checksum=0x%02X\n",
+                sensor_lift,
+                sensor_rain,
+                sensor_flip,
+                sensor_tilt,
+                sensor_value,
+                checkSum);
         }
 
 
