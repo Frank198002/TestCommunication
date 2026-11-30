@@ -19,9 +19,9 @@ CXXFLAGS += -std=c++11 -Wextra -fno-strict-aliasing -Wno-unused-parameter $(OPTS
 OBJDIR := .libs
 
 
-all: TEST_MOTOR_TINY
+all: TEST_COMMUNICATION
 clean :
-	rm -f $(TESTS) MAIN* TEST_MOTOR_TINY
+	rm -f $(TESTS) MAIN* TEST_COMMUNICATION TEST_MOTOR_TINY
 
 
 # .PHONY:

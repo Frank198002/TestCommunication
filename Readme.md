@@ -27,6 +27,55 @@
 
 
 
+5. 交互式运行程序（输入命令执行功能，输入 quit 退出）
+‘’’
+   cd ~/TestCommunication/TEST_COMMUNICATION
+   make TEST_COMMUNICATION
+   ./TEST_COMMUNICATION
+‘’’
+
+   也可以一步到位指定串口（覆盖config.ini）：
+‘’’
+   ./TEST_COMMUNICATION /dev/ttyS6 115200 500000
+‘’’
+
+# 交互式命令行使用说明（程序运行后直接敲命令）：
+
+‘’’
+  [电机速度]
+    motor <left> <right>     设置左右轮速度并立即发送，例: motor 100 -100
+    stop                     左右轮速度清零（停止）
+  [下位机控制命令]
+    mower_on / mower_off     割草电机开 / 关
+    alarm_off                关闭报警
+    cut_height_query         查询割草高度
+    cut_height_set <n>       设置割草高度，例: cut_height_set 40
+    pin_code_query           查询 PIN 码
+    read_eeprom              读取 EEPROM
+    threshold <rain> <tilt> <coef>   设置雨量/倾角/碰撞阈值
+    voltage <recharge> <full>        设置回充电压/满电电压
+    hdver <hex>              设置控制板硬件版本，例: hdver 0x01020304
+    get_rtc / set_rtc        读取 RTC / 用本机时间设置 RTC
+    sleep                    发送休眠时间表（时间戳取自 config.ini）
+    raw <hex bytes>          发送任意原始字节，例: raw 3B 4F 5D 6E 03 03 01 00
+  [运行控制]
+    show | status            显示当前运行状态
+    reload                   重新读取 config.ini
+    auto on|off              定时自动发送（按 config.ini 内容）开关，默认 off
+    stream on|off            周期发送电机速度帧开关，默认 on
+    verbose on|off           打印原始收发数据开关，默认 off
+    interval <us>            设置周期发送间隔（微秒）
+    help | ?                 显示本帮助
+    quit | exit | q          退出程序
+‘’’
+
+说明：
+- 默认只响应手工命令；需要原来的「按 config.ini 定时发送」时用 `auto on` 打开。
+- `stream` 默认开启，会按 `send_interval_us` 周期发送电机速度帧（保活）。
+- `auto on` 时每个周期重新读取配置中的轮速和命令参数，保存配置后无需重启；此模式下 `motor` / `stop` 设置的轮速会在下一周期被配置值覆盖。需要持续手动控制轮速时先执行 `auto off`。
+- `auto off` 时，修改配置中的轮速需执行 `reload` 才会生效；`stream off` 会暂停周期轮速发送。
+- 串口收到的数据解析后自动打印（Left/Right RPM、Yaw、阈值、版本等）。
+
 # （这个章节仅仅码农需要）如何修改代码变成 自己要发送的上下位机命令：
 1. 设置上下位机通信要输入的消息内容如下：
 ‘’‘
@@ -35,6 +84,18 @@ unsigned char cmd_alarm_off[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x04, 0x01,
 unsigned char cut_height_query[] = {0x3b, 0x4f, 0x5d, 0x6e, 0x07, 0x00, 0x08, 0x64};	//cut_height_query command from smart to stm32  
 ‘’‘
 增加程序中发送的对应的buffer如上面，修改对应发送的长度。
+
+然后在 MotorTestDirect.cpp 里做两件事（现在的结构已经把每个命令拆成了独立函数）：
+a) 增加一个发送函数，例如：
+‘’‘
+void sendXXX() {
+    // 填值 + 校验和
+    xxx_buf[N] = (unsigned char)(CalBufferSum(xxx_buf, sizeof(xxx_buf)) & 0xFF);
+    serialWrite(xxx_buf, sizeof(xxx_buf));      // 统一走 serialWrite，线程安全
+}
+‘’‘
+b) 在 command_loop() 里加一条命令分支（用户输入 xxx 时调用 sendXXX()）；
+   如果还要支持 config.ini 定时自动发送，就在 auto_send_loop() 里按 65535 开关调用它。
 
 
 2. 修改 Makefile，按顺序往下添加。
@@ -55,7 +116,7 @@ make TEST_COMMUNICATION
 
 
 4. 如何检查是否已经正确往串口发送数据
-timeout 5 strace -f ./TEST_COMMUNICATION /dev/ttyS6 2000 2000>/tmp/strace3.txt
+timeout 5 strace -f ./TEST_COMMUNICATION /dev/ttyS6 115200 500000 > /tmp/strace3.txt 2>&1
 grep "write(3" /tmp/strace3.txt
 
 
