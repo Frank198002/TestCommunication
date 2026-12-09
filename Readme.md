@@ -1,3 +1,34 @@
+# macOS 交叉编译（GCC ARM 10.2）
+
+当前目标为 Linux AArch64。Apple Silicon Mac 通过 Docker Desktop 运行 Arm 官方
+`gcc-arm-10.2-2020.11-x86_64-aarch64-none-linux-gnu` 工具链，需要先启动 Docker。
+
+```sh
+# 查看编译器版本
+./scripts/gcc-arm-10.2 g++ --version
+
+# 编译并检查 ELF 架构
+./scripts/build-aarch64.sh
+```
+
+产物为 `build/aarch64/TEST_COMMUNICATION`，复制到目标 Linux 板运行。
+工具链保存在 `.toolchains/`，上述两个目录均不提交到 Git。
+编译脚本使用 `-pthread` 链接线程库。
+
+重新安装工具链时，在项目根目录执行：
+
+```sh
+mkdir -p .toolchains/downloads
+curl -fL --retry 2 \
+  https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-x86_64-aarch64-none-linux-gnu.tar.xz \
+  -o .toolchains/downloads/gcc-arm-10.2-2020.11-x86_64-aarch64-none-linux-gnu.tar.xz
+tar -xJf .toolchains/downloads/gcc-arm-10.2-2020.11-x86_64-aarch64-none-linux-gnu.tar.xz -C .toolchains
+docker pull --platform linux/amd64 ubuntu:22.04
+```
+
+默认使用 Docker Desktop 内置 CLI；其他安装方式可设置 `DOCKER` 为 CLI 路径。
+编译器输出是 Linux ELF，需在目标板验证系统库兼容性和串口功能。
+
 # 日常测试操作步骤：
 
 1. 临时关闭xiaoyu进程，防止串口干扰（重启之后就会重新启动xiaoyu进程）

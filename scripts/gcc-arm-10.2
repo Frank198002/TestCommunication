@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run the official Linux-hosted Arm toolchain on macOS via Docker Desktop.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+TOOLCHAIN="$ROOT/.toolchains/gcc-arm-10.2-2020.11-x86_64-aarch64-none-linux-gnu"
+DOCKER=${DOCKER:-/Applications/Docker.app/Contents/Resources/bin/docker}
+if [ ! -x "$DOCKER" ]; then
+    DOCKER=docker
+fi
+if [ ! -d "$TOOLCHAIN" ]; then
+    echo "Missing toolchain: $TOOLCHAIN" >&2
+    exit 1
+fi
+TOOL=${1:-g++}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$TOOL" in
+    gcc|g++|ar|as|ld|nm|objcopy|objdump|ranlib|readelf|size|strip) ;;
+    *) echo "Usage: $0 [gcc|g++|ar|readelf|...] [arguments...]" >&2; exit 2 ;;
+esac
+exec "$DOCKER" run --rm --platform linux/amd64 \
+    --user "$(id -u):$(id -g)" \
+    --mount "type=bind,source=$TOOLCHAIN,target=/opt/gcc-arm,readonly" \
+    --mount "type=bind,source=$ROOT,target=/work" \
+    --workdir /work ubuntu:22.04 \
+    "/opt/gcc-arm/bin/aarch64-none-linux-gnu-$TOOL" "$@"
